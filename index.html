@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="tr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Etüt Guard</title>
+<meta name="claude:search" content="Etüt Guard, dershaneler için etüt yoklaması ve ders modu prototipi. Öğrenci karekod okutur, öğretmen etütü başlatır, panelden lisans ve izinli uygulamalar yönetilir.">
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.8/html5-qrcode.min.js"></script>
+<style>
+:root{color-scheme:light;--navy:#0b1f4d;--line:#d5dbe8;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+html{scroll-padding-top:env(safe-area-inset-top,0px);background:#fff}*{box-sizing:border-box}
+body{margin:0;background:#fff;color:var(--navy);font:500 15px/1.5 Manrope,sans-serif}
+main{max-width:430px;margin:auto;padding:16px}
+header{border-bottom:3px solid var(--navy);padding:24px 0 14px;margin-bottom:14px}header b{display:block;font-size:30px;font-weight:800}
+input,button,.go{font:inherit;width:100%;padding:13px;border-radius:10px;margin:5px 0;border:1px solid var(--line);background:#fff;color:var(--navy)}
+button,.go{display:block;background:var(--navy);color:#fff;border-color:var(--navy);font-weight:700;text-align:center;text-decoration:none;cursor:pointer}
+button.s{width:auto;padding:8px 12px;background:#fff;color:var(--navy);font-size:13px}
+.box{border:1px solid var(--line);border-radius:12px;padding:14px;margin:8px 0}
+.row{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.mut{color:#566385;font-size:13px}
+.scan{height:180px;margin:14vh 0 16px;font-size:24px}
+.qr{width:204px;padding:12px;margin:10px auto;border:1px solid var(--line)}
+</style></head><body><main id="m"></main>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script>
+const CFG={apiKey:'AIzaSyDRoZHFUyU9wWbWtTUcnnoEKwApZR9JoYY',authDomain:'etut-guard.firebaseapp.com',projectId:'etut-guard',appId:'1:614715291997:web:6720aeefdc6ab8572b50b4'};
+firebase.initializeApp(CFG);
+const auth=firebase.auth(),db=firebase.firestore(),FV=firebase.firestore.FieldValue,TS=firebase.firestore.Timestamp;
+const second=firebase.initializeApp(CFG,'second').auth();
+const OWNER='l8CuZdiks7dBZmW1Rz106UQMpN42';
+let me=null,inst=null,etut={},att=null,atts={},studs=[],insts=[],all=[],subs=[],msg='',cam=null,was=false,busy=true;
+const $=i=>document.getElementById(i),val=i=>$(i).value.trim();
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const mail=u=>u.includes('@')?u.toLowerCase():u.toLowerCase()+'@etutguard.app';
+const A=()=>window.Android,lock=b=>A()&&A().lock(b),askExit=()=>A()&&A().askExit();
+const ref=()=>db.collection('inst').doc(me.inst);
+const active=i=>i&&i.on&&i.until.toDate()>new Date();
+function fail(t){msg=t;render()}
+const run=p=>p.then(()=>{msg='Kaydedildi.';render()}).catch(e=>fail(e.code==='auth/email-already-in-use'?'Bu kullanıcı adı alınmış.':e.code==='auth/requires-recent-login'?'Çıkış yapıp tekrar girin, sonra deneyin.':'İşlem yapılamadı: '+(e.code||e.message)));
+const watch=(q,f)=>subs.push(q.onSnapshot(s=>{f(s);render()},e=>fail('Bağlantı veya yetki hatası: '+e.code)));
+const list=s=>s.docs.map(d=>({id:d.id,...d.data()}));
+auth.onAuthStateChanged(async u=>{subs.forEach(f=>f());subs=[];me=inst=att=null;etut={};atts={};studs=[];was=false;busy=false;
+ if(u){try{
+  if(u.uid===OWNER){me={role:'owner',id:u.uid};watch(db.collection('inst'),s=>insts=list(s));watch(db.collection('users'),s=>all=list(s))}
+  else{const d=await db.collection('users').doc(u.uid).get();if(!d.exists){msg='Bu hesap kapatılmış.';return auth.signOut()}
+   me={id:u.uid,...d.data()};watch(ref(),s=>inst=s.data());watch(ref().collection('etut').doc('current'),s=>etut=s.data()||{});
+   if(me.role==='ogrenci')watch(ref().collection('attend').doc(u.uid),s=>att=s.data()||null);
+   else{watch(db.collection('users').where('inst','==',me.inst),s=>studs=list(s).filter(x=>x.role==='ogrenci'));watch(ref().collection('attend'),s=>{atts={};s.forEach(d=>atts[d.id]=d.data())})}}
+ }catch(e){msg='Bağlantı hatası.'}}
+ render()});
+const login=()=>auth.signInWithEmailAndPassword(mail(val('u')),val('p')).then(()=>msg='').catch(()=>fail('Giriş yapılamadı. Bilgileri ve interneti kontrol edin.'));
+const logout=()=>{msg='';lock(false);auth.signOut()};
+async function account(u,p,role,i){const c=await second.createUserWithEmailAndPassword(mail(u),p);try{await db.collection('users').doc(c.user.uid).set({name:u,role,inst:i})}catch(e){await c.user.delete();throw e}await second.signOut()}
+const check=(u,p)=>/^[a-z0-9._-]{3,}$/i.test(u)&&p.length>=6;
+const month=from=>{const d=new Date(Math.max(from,Date.now()));d.setMonth(d.getMonth()+1);return TS.fromDate(d)};
+function addInst(){const n=val('in'),u=val('iu'),p=val('ip');if(!n||!check(u,p))return fail('Ad, Türkçe harfsiz kullanıcı adı (en az 3) ve şifre (en az 6) girin.');const r=db.collection('inst').doc();
+ run(r.set({name:n,on:true,until:month(0),qr:'EG-'+r.id,apps:[{n:'YouTube',url:'https://m.youtube.com'},{n:'MEBİ',url:'https://mebi.eba.gov.tr'}]}).then(()=>account(u,p,'ogretmen',r.id)))}
+const upd=(id,o)=>run(db.collection('inst').doc(id).update(o));
+const renew=id=>upd(id,{until:month(insts.find(i=>i.id===id).until.toMillis())});
+const toggle=id=>upd(id,{on:!insts.find(i=>i.id===id).on});
+function addTeacher(id){const u=val('tu'+id),p=val('tp'+id);if(!check(u,p))return fail('Kullanıcı adı en az 3, şifre en az 6 karakter.');run(account(u,p,'ogretmen',id))}
+function addApp(id){const n=val('an'+id),url=val('au'+id);if(!n||!url.startsWith('https://'))return fail('Ad ve https:// adresi girin.');upd(id,{apps:FV.arrayUnion({n,url})})}
+const delApp=(id,k)=>upd(id,{apps:insts.find(i=>i.id===id).apps.filter((a,j)=>j!==k)});
+function addStudent(){const u=val('nu'),p=val('np');if(!check(u,p))return fail('Kullanıcı adı en az 3 (Türkçe harfsiz), şifre en az 6 karakter.');run(account(u,p,'ogrenci',me.inst))}
+const delStudent=id=>run(db.collection('users').doc(id).delete());
+function changePass(){const p=val('cp');if(p.length<6)return fail('Şifre en az 6 karakter.');run(auth.currentUser.updatePassword(p))}
+const start=()=>run(ref().collection('etut').doc('current').set({started:true}));
+function end(){const b=db.batch();b.set(ref().collection('etut').doc('current'),{started:false});Object.keys(atts).forEach(k=>b.delete(ref().collection('attend').doc(k)));run(b.commit())}
+const stop=()=>{if(cam){const c=cam;cam=null;c.stop().catch(()=>{})}};
+async function scan(){$('alt').hidden=false;try{cam=new Html5Qrcode('cam');await cam.start({facingMode:'environment'},{fps:10,qrbox:220},t=>join(t))}catch(e){cam=null}}
+async function photo(f){stop();try{join(await new Html5Qrcode('cam').scanFile(f,false))}catch(e){fail('Karekod okunamadı.')}}
+function join(code){stop();if(code!==inst.qr)return fail('Bu karekod dershanenize ait değil.');msg='';ref().collection('attend').doc(me.id).set({in:true,left:0}).catch(e=>fail('Kaydedilemedi: '+e.code));render()}
+const present=()=>!!(att&&att.in);
+function exited(){if(me&&present())ref().collection('attend').doc(me.id).update({in:false})}
+function leftApp(){if(me&&me.role==='ogrenci'&&present()&&etut.started)ref().collection('attend').doc(me.id).update({left:FV.increment(1)})}
+const head=(t,s)=>`<header><b>${t}</b>${s||''}</header>`,out='<button class="s" onclick="logout()">Çıkış</button>';
+const inp=(id,ph,t)=>`<input id="${id}" placeholder="${ph}" type="${t||'text'}" autocapitalize="none">`;
+function view(note){
+ if(busy)return head('Etüt Guard','Bağlanıyor');
+ if(!me)return head('Etüt Guard')+inp('u','Kullanıcı adı')+inp('p','Şifre','password')+`<button onclick="login()">Giriş yap</button>${note}`;
+ if(me.role==='owner')return`<div class="row"><b>Panel</b>${out}</div><div class="box">${insts.length} dershane, ${all.filter(x=>x.role==='ogretmen').length} öğretmen, ${all.filter(x=>x.role==='ogrenci').length} öğrenci</div>${note}${insts.map(i=>`<div class="box"><b>${esc(i.name)}</b><div class="mut">${active(i)?'Açık':'Kapalı'}. Lisans bitişi ${i.until.toDate().toLocaleDateString('tr-TR')}. ${all.filter(x=>x.inst===i.id&&x.role==='ogrenci').length} öğrenci.</div><button class="s" onclick="renew('${i.id}')">1 ay yenile</button> <button class="s" onclick="toggle('${i.id}')">${i.on?'Kullanımı kapat':'Kullanımı aç'}</button>
+ <details id="d1${i.id}"><summary>Karekod</summary><div class="qr" data-qr="${esc(i.qr)}"></div></details>
+ <details id="d2${i.id}"><summary>Öğretmen ekle</summary>${inp('tu'+i.id,'Kullanıcı adı')}${inp('tp'+i.id,'Şifre')}<button onclick="addTeacher('${i.id}')">Ekle</button></details>
+ <details id="d3${i.id}"><summary>İzinli uygulamalar</summary>${i.apps.map((a,k)=>`<div class="row">${esc(a.n)}<button class="s" onclick="delApp('${i.id}',${k})">Kaldır</button></div>`).join('')}${inp('an'+i.id,'Uygulama adı')}${inp('au'+i.id,'https://adres')}<button onclick="addApp('${i.id}')">Ekle</button></details></div>`).join('')}<div class="box"><b>Yeni dershane</b>${inp('in','Dershane adı')}${inp('iu','Öğretmen kullanıcı adı')}${inp('ip','Öğretmen şifresi')}<button onclick="addInst()">Dershane ekle</button></div>`;
+ if(!inst)return head('Etüt Guard','Yükleniyor')+note+out;
+ if(!active(inst))return head('Kullanım kapalı',esc(inst.name)+' lisansı aktif değil.')+out;
+ const account_=`<details id="acc"><summary class="mut">Hesabım</summary>${inp('cp','Yeni şifre','password')}<button onclick="changePass()">Şifreyi değiştir</button>${out}</details>`;
+ if(me.role==='ogrenci'){
+  if(present())return(etut.started?head('Dershanede, etütte','Ders modu açık.')+inst.apps.map(a=>`<a class="go" href="${esc(a.url)}">${esc(a.n)}</a>`).join(''):head('Dershanede, etütte','Öğretmenin etütü başlatması bekleniyor.'))+(A()?'<button class="s" onclick="askExit()">Uygulamadan çık</button>':'');
+  return(was?head('Etüt bitti','Telefonunuzu kullanabilirsiniz.'):'')+`<button class="scan" onclick="scan()">Karekod okut</button><div id="cam"></div><label id="alt" class="box" hidden>Kamera açılmazsa fotoğraf seçin<input type="file" accept="image/*" onchange="photo(this.files[0])"></label>${note}${account_}`}
+ return`<div class="row"><b>${esc(inst.name)}</b></div>${etut.started?'<p class="box">Etüt sürüyor.</p><button onclick="end()">Etütü kapat</button>':'<button onclick="start()">Etütü başlat</button>'}<details id="tq"><summary>Dershane karekodu</summary><div class="qr" data-qr="${esc(inst.qr)}"></div></details>${studs.map(x=>{const a=atts[x.id];return`<div class="box row"><span>${esc(x.name)}</span><b>${a&&a.in?'Etütte':'Etütte değil'}</b>${a&&a.left?`<span class="mut">Uygulamayı kullanmıyor uyarısı: ${a.left}</span>`:''}<button class="s" onclick="delStudent('${x.id}')">Sil</button></div>`}).join('')}<div class="box"><b>Öğrenci ekle</b>${inp('nu','Kullanıcı adı')}${inp('np','Şifre (en az 6)')}<button onclick="addStudent()">Ekle</button></div>${note}${account_}`}
+function render(){if(cam)return;
+ const keep={},open=[...document.querySelectorAll('details[open]')].map(d=>d.id);document.querySelectorAll('input[id]:not([type=file])').forEach(e=>keep[e.id]=e.value);
+ $('m').innerHTML=view(msg?`<p class="box">${esc(msg)}</p>`:'');
+ open.forEach(i=>$(i)&&($(i).open=true));for(const k in keep)if($(k)&&msg!=='Kaydedildi.')$(k).value=keep[k];
+ document.querySelectorAll('[data-qr]').forEach(e=>new QRCode(e,{text:e.dataset.qr,width:180,height:180}));
+ if(me&&me.role==='ogrenci'){const p=present()&&active(inst);lock(p);if(p)was=true;else if(was&&att===null&&active(inst)&&A()){A().done()}}}
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&!window.Android)leftApp()});
+render();
+</script></body></html>
